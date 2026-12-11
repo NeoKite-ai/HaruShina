@@ -1,6 +1,6 @@
-﻿# Third-Party Notices
+# Third-Party Notices
 
-Haru Studio incorporates or interacts with the following third-party open-source software and AI models.
+HaruShina incorporates or interacts with the following third-party open-source software and AI models.
 
 ## 1. speech.cpp (Bundled Inference Engine)
 - Repository: https://github.com/nyosegawa/speech.cpp
