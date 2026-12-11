@@ -40,6 +40,20 @@
             <span class="count-badge" id="modelCount">0</span>
           </div>
           <div id="modelList" class="card-list"></div>
+          <div id="modelDownloadBox" class="model-item hidden" style="margin-top:8px;">
+            <div class="model-top">
+              <span class="model-name">Haru-4B-Q8_0.gguf（推奨モデル）</span>
+              <span class="badge recommended">6.62 GB</span>
+            </div>
+            <div class="model-meta" id="dlStatusText">初回のみ Hugging Face からモデルを取得します（中断・再開対応）</div>
+            <div class="meter-track" style="margin:8px 0;">
+              <div class="meter-fill cyan" id="dlProgressBar" style="width:0%;"></div>
+            </div>
+            <div style="display:flex; gap:8px; margin-top:6px;">
+              <button class="btn-mini" id="downloadModelBtn">⬇ モデルを自動ダウンロード</button>
+              <button class="btn-mini hidden" id="cancelDownloadBtn">一時停止</button>
+            </div>
+          </div>
         </section>
 
         <section class="section">
@@ -59,9 +73,9 @@
               </select>
             </label>
           </div>
-          <label class="check-row" title="Radeon 780M で音声がノイズになる場合に有効化してください">
+          <label class="check-row" title="Vulkan GPU で音声がノイズになる場合に有効化してください">
             <input type="checkbox" id="vkCompatCheck" />
-            <span>Radeon 780M 互換モード (<code>CoopMat + IntDot無効</code> / ※Q8_0速度低下の可能性あり・OFF推奨)</span>
+            <span>Vulkan 互換モード (<code>CoopMat + IntDot無効</code> / ※Q8_0速度低下の可能性あり・OFF推奨)</span>
           </label>
           <label class="check-row" title="speech.exe を Windows 優先度「高」で起動しフレーム遅延を防ぎます">
             <input type="checkbox" id="highPriorityCheck" checked />
@@ -80,7 +94,7 @@
             <span>遅延停止時に自動再接続（最大3回・手動終了時は再接続しない）</span>
           </label>
           <div class="grid-2" style="margin-top:10px;">
-            <label class="field" title="1.0 で最速（Radeon 780M 推奨）。音質・設定追従を重視する場合は 1.5">
+            <label class="field" title="1.0 で最速（Vulkan GPU 推奨）。音質・設定追従を重視する場合は 1.5">
               <span>Guidance Scale (--guidance-scale)</span>
               <input type="number" id="guidanceScaleInput" min="1.0" max="2.0" step="0.1" value="1.5" />
             </label>
@@ -101,11 +115,14 @@
 
         <section class="section">
           <div class="section-head">
-            <h2>3. 参照音声 <code>/voices</code></h2>
-            <button class="btn-mini" id="compileVoiceBtn" disabled>⚡ 高速化変換</button>
+            <h2>3. 参照音声 <code>/voices</code>（任意）</h2>
+            <div style="display:flex; gap:6px;">
+              <button class="btn-mini" id="openVoicesBtn">フォルダを開く</button>
+              <button class="btn-mini" id="compileVoiceBtn" disabled>⚡ 高速化変換</button>
+            </div>
           </div>
           <select id="voiceSelect" class="full-select"></select>
-          <p class="hint"><code>.voice.gguf</code> を選ぶと起動が高速です。</p>
+          <p class="hint">未選択のまま（モデル既定の声）ですぐ通話できます。好みの声を使う場合は <code>/voices</code> に 3秒以上の <code>.wav</code>（利用権のある音声のみ）を入れて再読込してください。</p>
         </section>
       </aside>
 
@@ -278,7 +295,7 @@
         <div class="panel metric-card">
           <div class="metric-head">
             <span class="metric-title">CPU 使用量</span>
-            <span class="metric-state">Ryzen 7 8840U</span>
+            <span class="metric-state">システム全体</span>
           </div>
           <div class="metric-value" id="cpuVal">0.0 %</div>
           <div class="meter-track">
@@ -291,7 +308,7 @@
         <div class="panel metric-card">
           <div class="metric-head">
             <span class="metric-title">GPU 使用量</span>
-            <span class="metric-state" id="gpuDeviceTag">Radeon 780M</span>
+            <span class="metric-state" id="gpuDeviceTag">Vulkan GPU</span>
           </div>
           <div class="metric-value" id="gpuVal">0.0 %</div>
           <div class="meter-track">

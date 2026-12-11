@@ -113,14 +113,20 @@ function stopCallTimer() {
 
 function renderModels(models) {
   const list = el("modelList");
+  const dlBox = el("modelDownloadBox");
   el("modelCount").textContent = String(models.length);
   list.innerHTML = "";
 
   if (!models.length) {
-    list.innerHTML = `<div class="model-item"><div class="model-name">モデルが見つかりません</div><div class="model-meta"><code>/models</code> に GGUF モデルを配置してください。</div></div>`;
+    list.innerHTML = `<div class="model-item"><div class="model-name">モデル未導入</div><div class="model-meta">下のボタンから推奨モデル（Haru-4B-Q8_0）を取得してください。</div></div>`;
+    dlBox?.classList.remove("hidden");
     state.selectedModel = null;
+    if (!state.running) el("startBtn").disabled = true;
     return;
   }
+
+  dlBox?.classList.add("hidden");
+  if (!state.running) el("startBtn").disabled = false;
 
   if (!state.selectedModel || !models.some((m) => m.path === state.selectedModel)) {
     const firstValid = models.find((m) => m.status !== "unsupported") || models[0];
@@ -238,7 +244,7 @@ async function refreshEnvironment() {
     for (const d of env.devices) {
       const opt = document.createElement("option");
       opt.value = d;
-      opt.textContent = d.startsWith("Vulkan") ? `${d}（Radeon GPU 推奨）` : d;
+      opt.textContent = d.startsWith("Vulkan") ? `${d}（GPU 推奨）` : d;
       if (d === env.recommended_device) opt.selected = true;
       devSel.appendChild(opt);
     }
@@ -261,6 +267,48 @@ async function init() {
   renderPresets();
   fillCardForm(state.presets[0]);
   await refreshEnvironment();
+  if (state.env?.has_partial_model && !state.selectedModel && el("downloadModelBtn")) {
+    el("downloadModelBtn").textContent = "▶ ダウンロード再開（途中から）";
+  }
+
+  await listen("model-download-progress", async (ev) => {
+    const { status, downloaded_bytes, total_bytes, message } = ev.payload;
+    const pct = total_bytes > 0 ? Math.min(100, (downloaded_bytes / total_bytes) * 100) : 0;
+    el("dlProgressBar").style.width = `${pct.toFixed(1)}%`;
+    el("dlStatusText").textContent = `${message} (${pct.toFixed(1)}%)`;
+    if (status === "downloading") {
+      el("downloadModelBtn").disabled = true;
+      el("cancelDownloadBtn").classList.remove("hidden");
+    } else if (status === "paused" || status === "error") {
+      el("downloadModelBtn").disabled = false;
+      el("downloadModelBtn").textContent = status === "paused" ? "▶ ダウンロード再開" : "↻ 再試行（途中から再開）";
+      el("cancelDownloadBtn").classList.add("hidden");
+      appendLog(status === "error" ? "ERR" : "SYS", message);
+    } else if (status === "done") {
+      el("downloadModelBtn").disabled = false;
+      el("cancelDownloadBtn").classList.add("hidden");
+      appendLog("SYS", message);
+      await refreshEnvironment();
+    }
+  });
+
+  if (el("downloadModelBtn")) {
+    el("downloadModelBtn").onclick = async () => {
+      try {
+        el("downloadModelBtn").disabled = true;
+        await invoke("download_default_model");
+      } catch (e) {
+        el("downloadModelBtn").disabled = false;
+        appendLog("ERR", String(e));
+      }
+    };
+  }
+  if (el("cancelDownloadBtn")) {
+    el("cancelDownloadBtn").onclick = () => invoke("cancel_model_download");
+  }
+  if (el("openVoicesBtn")) {
+    el("openVoicesBtn").onclick = () => invoke("open_voices_dir");
+  }
 
   // リアルタイム音量・CPU/GPUテレメトリ
   await listen("call-telemetry", (ev) => {
@@ -529,6 +577,48 @@ async function init() {
       });
       appendLog("SYS", `変換完了: ${out}`);
       await refreshEnvironment();
+  if (state.env?.has_partial_model && !state.selectedModel && el("downloadModelBtn")) {
+    el("downloadModelBtn").textContent = "▶ ダウンロード再開（途中から）";
+  }
+
+  await listen("model-download-progress", async (ev) => {
+    const { status, downloaded_bytes, total_bytes, message } = ev.payload;
+    const pct = total_bytes > 0 ? Math.min(100, (downloaded_bytes / total_bytes) * 100) : 0;
+    el("dlProgressBar").style.width = `${pct.toFixed(1)}%`;
+    el("dlStatusText").textContent = `${message} (${pct.toFixed(1)}%)`;
+    if (status === "downloading") {
+      el("downloadModelBtn").disabled = true;
+      el("cancelDownloadBtn").classList.remove("hidden");
+    } else if (status === "paused" || status === "error") {
+      el("downloadModelBtn").disabled = false;
+      el("downloadModelBtn").textContent = status === "paused" ? "▶ ダウンロード再開" : "↻ 再試行（途中から再開）";
+      el("cancelDownloadBtn").classList.add("hidden");
+      appendLog(status === "error" ? "ERR" : "SYS", message);
+    } else if (status === "done") {
+      el("downloadModelBtn").disabled = false;
+      el("cancelDownloadBtn").classList.add("hidden");
+      appendLog("SYS", message);
+      await refreshEnvironment();
+    }
+  });
+
+  if (el("downloadModelBtn")) {
+    el("downloadModelBtn").onclick = async () => {
+      try {
+        el("downloadModelBtn").disabled = true;
+        await invoke("download_default_model");
+      } catch (e) {
+        el("downloadModelBtn").disabled = false;
+        appendLog("ERR", String(e));
+      }
+    };
+  }
+  if (el("cancelDownloadBtn")) {
+    el("cancelDownloadBtn").onclick = () => invoke("cancel_model_download");
+  }
+  if (el("openVoicesBtn")) {
+    el("openVoicesBtn").onclick = () => invoke("open_voices_dir");
+  }
     } catch (e) {
       appendLog("ERR", String(e));
     } finally {

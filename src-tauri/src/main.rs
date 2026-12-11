@@ -15,10 +15,25 @@ use tokio::sync::Mutex;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+const DEFAULT_MODEL_FILENAME: &str = "Haru-4B-Q8_0.gguf";
+const DEFAULT_MODEL_URL: &str = "https://huggingface.co/sakasegawa/Haru-4B-GGUF/resolve/fc026182f7bbfaa0400b2d44358a5e9e327b957f/Haru-4B-Q8_0.gguf";
+const DEFAULT_MODEL_EXPECTED_BYTES: u64 = 6_623_102_720;
+
 struct AppState {
     base_dir: PathBuf,
     child: Arc<Mutex<Option<Child>>>,
     telemetry_running: Arc<AtomicBool>,
+    download_running: Arc<AtomicBool>,
+    download_cancel: Arc<AtomicBool>,
+}
+
+#[derive(Serialize, Clone)]
+struct DownloadProgressEvent {
+    status: String,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    speed_mbps: f64,
+    message: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -48,6 +63,7 @@ struct EnvironmentReport {
     recommended_device: String,
     models: Vec<ModelEntry>,
     voices: Vec<VoiceEntry>,
+    has_partial_model: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -178,7 +194,7 @@ fn classify_model(name: &str, size_gb: f64) -> (String, String, String) {
         (
             "Q8_0".into(),
             "recommended".into(),
-            "8840U + 780M の最適バランス（品質維持・約 6.6GB）".into(),
+            "推奨バランス（音質維持・約 6.6GB）".into(),
         )
     } else if upper.contains("F16") || upper.contains("BF16") {
         (
@@ -608,6 +624,7 @@ async fn scan_environment(state: State<'_, AppState>) -> Result<EnvironmentRepor
         recommended_device,
         models: scan_models(&state.base_dir),
         voices: scan_voices(&state.base_dir),
+        has_partial_model: state.base_dir.join("models").join(format!("{}.part", DEFAULT_MODEL_FILENAME)).exists(),
     })
 }
 
@@ -636,6 +653,132 @@ async fn open_logs_dir(state: State<'_, AppState>) -> Result<(), String> {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
+    Ok(())
+}
+#[tauri::command]
+async fn open_voices_dir(state: State<'_, AppState>) -> Result<(), String> {
+    let voices_dir = state.base_dir.join("voices");
+    let _ = fs::create_dir_all(&voices_dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer")
+            .arg(&voices_dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn cancel_model_download(state: State<'_, AppState>) -> Result<(), String> {
+    state.download_cancel.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+async fn download_default_model(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if state.download_running.swap(true, Ordering::SeqCst) {
+        return Err("すでにモデルをダウンロード中です。".into());
+    }
+    state.download_cancel.store(false, Ordering::SeqCst);
+    let models_dir = state.base_dir.join("models");
+    let _ = fs::create_dir_all(&models_dir);
+    let final_path = models_dir.join(DEFAULT_MODEL_FILENAME);
+    let part_path = models_dir.join(format!("{}.part", DEFAULT_MODEL_FILENAME));
+
+    if final_path.exists() {
+        state.download_running.store(false, Ordering::SeqCst);
+        let _ = app.emit("model-download-progress", DownloadProgressEvent {
+            status: "done".into(), downloaded_bytes: DEFAULT_MODEL_EXPECTED_BYTES,
+            total_bytes: DEFAULT_MODEL_EXPECTED_BYTES, speed_mbps: 0.0,
+            message: "モデルはすでに配置されています。".into(),
+        });
+        return Ok(());
+    }
+
+    let running_flag = Arc::clone(&state.download_running);
+    let cancel_flag = Arc::clone(&state.download_cancel);
+    tokio::spawn(async move {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let res: Result<(), String> = async {
+            let mut existing_len = tokio::fs::metadata(&part_path).await.map(|m| m.len()).unwrap_or(0);
+            let client = reqwest::Client::builder().user_agent("HaruStudio/1.0").build()
+                .map_err(|e| format!("HTTP クライアント初期化失敗: {}", e))?;
+            let mut req = client.get(DEFAULT_MODEL_URL);
+            if existing_len > 0 {
+                req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
+            }
+            let resp = req.send().await.map_err(|e| format!("接続エラー: {}", e))?;
+            let status = resp.status();
+            if !(status.is_success() || status == reqwest::StatusCode::PARTIAL_CONTENT) {
+                return Err(format!("ダウンロード失敗 (HTTP {})", status.as_u16()));
+            }
+            let is_resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
+            if !is_resumed { existing_len = 0; }
+            let content_len = resp.content_length().unwrap_or(0);
+            let total_bytes = if content_len > 0 { existing_len + content_len } else { DEFAULT_MODEL_EXPECTED_BYTES };
+
+            let mut file = if is_resumed {
+                tokio::fs::OpenOptions::new().create(true).append(true).open(&part_path).await
+                    .map_err(|e| format!("ファイル追記失敗: {}", e))?
+            } else {
+                tokio::fs::File::create(&part_path).await.map_err(|e| format!("ファイル作成失敗: {}", e))?
+            };
+
+            let mut downloaded = existing_len;
+            let mut stream = resp.bytes_stream();
+            let mut last_emit = std::time::Instant::now();
+            let mut last_bytes = downloaded;
+
+            let _ = app.emit("model-download-progress", DownloadProgressEvent {
+                status: "downloading".into(), downloaded_bytes: downloaded, total_bytes, speed_mbps: 0.0,
+                message: if is_resumed { "途中からダウンロードを再開しています...".into() } else { "Hugging Face からダウンロードを開始しました...".into() },
+            });
+
+            while let Some(chunk_res) = stream.next().await {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    let _ = file.flush().await;
+                    let _ = app.emit("model-download-progress", DownloadProgressEvent {
+                        status: "paused".into(), downloaded_bytes: downloaded, total_bytes, speed_mbps: 0.0,
+                        message: "一時停止しました（「ダウンロード再開」で途中から続行できます）".into(),
+                    });
+                    return Ok(());
+                }
+                let chunk = chunk_res.map_err(|e| format!("受信中断: {}", e))?;
+                file.write_all(&chunk).await.map_err(|e| format!("書き込み失敗: {}", e))?;
+                downloaded += chunk.len() as u64;
+                let elapsed = last_emit.elapsed().as_secs_f64();
+                if elapsed >= 0.25 {
+                    let speed_mbps = ((downloaded.saturating_sub(last_bytes) as f64) / 1_048_576.0) / elapsed;
+                    last_emit = std::time::Instant::now();
+                    last_bytes = downloaded;
+                    let _ = app.emit("model-download-progress", DownloadProgressEvent {
+                        status: "downloading".into(), downloaded_bytes: downloaded, total_bytes, speed_mbps,
+                        message: format!("{:.2} / {:.2} GB ({:.1} MB/s)", downloaded as f64 / 1_073_741_824.0, total_bytes as f64 / 1_073_741_824.0, speed_mbps),
+                    });
+                }
+            }
+            file.flush().await.map_err(|e| format!("フラッシュ失敗: {}", e))?;
+            drop(file);
+            if downloaded < DEFAULT_MODEL_EXPECTED_BYTES {
+                return Err(format!("ファイルサイズ不足 ({} / {} bytes)。再試行してください。", downloaded, DEFAULT_MODEL_EXPECTED_BYTES));
+            }
+            tokio::fs::rename(&part_path, &final_path).await.map_err(|e| format!("ファイル確定失敗: {}", e))?;
+            let _ = app.emit("model-download-progress", DownloadProgressEvent {
+                status: "done".into(), downloaded_bytes: downloaded, total_bytes, speed_mbps: 0.0,
+                message: "Haru-4B-Q8_0.gguf のダウンロードが完了しました！".into(),
+            });
+            Ok(())
+        }.await;
+        running_flag.store(false, Ordering::SeqCst);
+        if let Err(err_msg) = res {
+            let _ = app.emit("model-download-progress", DownloadProgressEvent {
+                status: "error".into(), downloaded_bytes: 0, total_bytes: DEFAULT_MODEL_EXPECTED_BYTES, speed_mbps: 0.0, message: err_msg,
+            });
+        }
+    });
     Ok(())
 }
 
@@ -1030,6 +1173,8 @@ fn main() {
         base_dir,
         child: Arc::new(Mutex::new(None)),
         telemetry_running: Arc::new(AtomicBool::new(false)),
+        download_running: Arc::new(AtomicBool::new(false)),
+        download_cancel: Arc::new(AtomicBool::new(false)),
     };
     let child_for_exit = Arc::clone(&app_state.child);
     let telem_for_exit = Arc::clone(&app_state.telemetry_running);
@@ -1040,6 +1185,9 @@ fn main() {
             scan_environment,
             open_sound_settings,
             open_logs_dir,
+            open_voices_dir,
+            download_default_model,
+            cancel_model_download,
             compile_voice,
             start_session,
             stop_session,
