@@ -1,0 +1,17 @@
+﻿# Build outputs
+/src-tauri/target/
+
+# Large models, engine binaries, user voices, and runtime logs
+/models/*
+!/models/.gitkeep
+/voices/*
+!/voices/.gitkeep
+/bin/*
+!/bin/.gitkeep
+/logs/
+/presets/*.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.bak

@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Haru Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="idle view-setup">
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div>
+          <h1>Haru Studio</h1>
+          <span class="subtitle">Full-Duplex 7.5Hz Acoustic Console</span>
+        </div>
+      </div>
+
+      <div class="topbar-meta">
+        <div class="view-tabs">
+          <button class="tab-btn active" id="tabSetupBtn">セットアップ</button>
+          <button class="tab-btn" id="tabCallBtn">通話モニター</button>
+        </div>
+        <div class="pill" id="enginePill">
+          <span class="dot"></span>
+          <span id="engineText">speech.exe 検索中...</span>
+        </div>
+        <button class="btn-icon" id="refreshBtn" title="models / voices を再スキャン">↻ 再読込</button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: Setup Page -->
+    <main class="workspace" id="setupView">
+      <aside class="panel left-panel">
+        <section class="section">
+          <div class="section-head">
+            <h2>1. モデル <code>/models</code></h2>
+            <span class="count-badge" id="modelCount">0</span>
+          </div>
+          <div id="modelList" class="card-list"></div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>2. 推論デバイス・モード</h2>
+          </div>
+          <div class="grid-2">
+            <label class="field">
+              <span>GPU / デバイス</span>
+              <select id="deviceSelect"></select>
+            </label>
+            <label class="field">
+              <span>動作モード</span>
+              <select id="modeSelect">
+                <option value="native">ネイティブ直結（推奨）</option>
+                <option value="serve">Web Studio（speech serve）</option>
+              </select>
+            </label>
+          </div>
+          <label class="check-row" title="Radeon 780M で音声がノイズになる場合に有効化してください">
+            <input type="checkbox" id="vkCompatCheck" />
+            <span>Radeon 780M 互換モード (<code>CoopMat + IntDot無効</code> / ※Q8_0速度低下の可能性あり・OFF推奨)</span>
+          </label>
+          <label class="check-row" title="speech.exe を Windows 優先度「高」で起動しフレーム遅延を防ぎます">
+            <input type="checkbox" id="highPriorityCheck" checked />
+            <span>推論プロセス優先度「高」で起動（リアルタイム遅延対策・推奨）</span>
+          </label>
+          <label class="check-row" title="通話中はリアルタイム字幕の画面更新とGPU/CPU監視を一時停止し、通話終了時にまとめて表示します">
+            <input type="checkbox" id="lowOverheadCheck" checked />
+            <span>通話中・省負荷モード（会話中の画面更新とGPU監視を完全停止・終了時に一括表示）</span>
+          </label>
+          <label class="check-row" title="モデル読込完了時にウィンドウを最小化してWebView2のGPU描画を完全停止し、通話終了時に自動で戻します">
+            <input type="checkbox" id="autoMinimizeCheck" />
+            <span>通話開始時に自動最小化（WebView2のGPU負荷をゼロ化・終了時に自動復元）</span>
+          </label>
+          <label class="check-row" title="1.0秒遅延でspeech.exeが停止した場合に自動でセッションを再接続します">
+            <input type="checkbox" id="autoReconnectCheck" checked />
+            <span>遅延停止時に自動再接続（最大3回・手動終了時は再接続しない）</span>
+          </label>
+          <div class="grid-2" style="margin-top:10px;">
+            <label class="field" title="1.0 で最速（Radeon 780M 推奨）。音質・設定追従を重視する場合は 1.5">
+              <span>Guidance Scale (--guidance-scale)</span>
+              <input type="number" id="guidanceScaleInput" min="1.0" max="2.0" step="0.1" value="1.5" />
+            </label>
+            <label class="field" title="起動時に確保する最大会話長（秒）。短いほどメモリ負荷を軽減">
+              <span>最大会話時間・秒 (--max-seconds)</span>
+              <input type="number" id="maxSecondsInput" min="30" max="3600" step="30" value="180" />
+            </label>
+            <label class="field" title="低いほど応答が安定し脱線を抑制（モデル標準 0.7 / 安定推奨 0.5）">
+              <span>Temperature (--temperature)</span>
+              <input type="number" id="temperatureInput" min="0.0" max="2.0" step="0.05" value="0.7" />
+            </label>
+            <label class="field" title="候補トークン数の上限（モデル標準 25 / 安定推奨 15）">
+              <span>Top-K (--top-k)</span>
+              <input type="number" id="topKInput" min="0" max="100" step="1" value="25" />
+            </label>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>3. 参照音声 <code>/voices</code></h2>
+            <button class="btn-mini" id="compileVoiceBtn" disabled>⚡ 高速化変換</button>
+          </div>
+          <select id="voiceSelect" class="full-select"></select>
+          <p class="hint"><code>.voice.gguf</code> を選ぶと起動が高速です。</p>
+        </section>
+      </aside>
+
+      <section class="stage-column">
+        <div class="panel stage-card">
+          <div class="stage-visual">
+            <div class="orb-wrap">
+              <div class="orb-ring r1"></div>
+              <div class="orb-ring r2"></div>
+              <div class="orb-core"></div>
+            </div>
+            <div class="stage-status">
+              <div class="status-label" id="sessionLabel">待機中</div>
+              <div class="status-sub" id="sessionSub">ヘッドホンを装着して「通話を開始」を押すとモニター画面へ切り替わります</div>
+            </div>
+          </div>
+
+          <div class="action-group">
+            <button class="btn-primary" id="startBtn">通話を開始</button>
+          </div>
+        </div>
+
+        <div class="panel card-studio">
+          <div class="section-head">
+            <h2>キャラクターカード設定</h2>
+            <div class="preset-bar">
+              <select id="presetSelect"></select>
+              <button class="btn-mini" id="savePresetBtn">プリセット保存</button>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <label class="field">
+              <span>AI の名前 (--name)</span>
+              <input id="cardName" type="text" placeholder="ハル" />
+            </label>
+            <label class="field">
+              <span>言語 (--language)</span>
+              <select id="cardLang">
+                <option value="ja">日本語 (ja)</option>
+                <option value="en">English (en)</option>
+                <option value="zh">中文 (zh)</option>
+                <option value="ko">한국어 (ko)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>相づち頻度 (--backchannel)</span>
+              <select id="cardBackchannel">
+                <option value="mid">標準 (mid)</option>
+                <option value="high">多め (high)</option>
+                <option value="low">控えめ (low)</option>
+                <option value="auto">指定なし</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-3">
+            <label class="field">
+              <span>性別 (--gender)</span>
+              <select id="cardGender">
+                <option value="auto">指定なし</option>
+                <option value="female">女性 (female)</option>
+                <option value="male">男性 (male)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>あなたの呼び名</span>
+              <input id="cardOtherName" type="text" placeholder="例: ケンジ" />
+            </label>
+            <label class="field">
+              <span>関係性</span>
+              <input id="cardRelation" type="text" placeholder="例: 親しい友人" />
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label class="field">
+              <span>キャラクター設定 (--persona)</span>
+              <textarea id="cardPersona" rows="2"></textarea>
+            </label>
+            <label class="field">
+              <span>シチュエーション (--situation)</span>
+              <textarea id="cardSituation" rows="2"></textarea>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel console-panel">
+          <div class="section-head">
+            <h2>エンジンログ</h2>
+            <button class="btn-mini" id="clearLogBtn">クリア</button>
+          </div>
+          <pre id="consoleLog" class="console-log"></pre>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 2: Active Live Call Telemetry Page -->
+    <main class="call-page hidden" id="callView">
+      <!-- Call Header Banner -->
+      <div class="panel call-header">
+        <div class="stage-visual">
+          <div class="orb-wrap">
+            <div class="orb-ring r1"></div>
+            <div class="orb-ring r2"></div>
+            <div class="orb-core"></div>
+          </div>
+          <div>
+            <div class="call-title-row">
+              <span class="live-badge" id="callLiveBadge">CONNECTING</span>
+              <h2 id="callCharName">ハル と通話中</h2>
+              <span class="call-timer" id="callTimer">00:00</span>
+            </div>
+            <div class="status-sub" id="callStatusDetail">モデルをロードしています...</div>
+          </div>
+        </div>
+
+        <div class="action-group">
+          <button class="btn-icon" id="openLogsBtn">ログフォルダを開く</button>
+          <button class="btn-icon" id="soundSettingsBtn">Windows サウンド設定</button>
+          <button class="btn-danger" id="stopBtn" disabled>通話を終了</button>
+        </div>
+      </div>
+
+      <!-- Diagnostic Alert Banner -->
+      <div class="diag-banner hidden" id="diagBanner"></div>
+
+      <!-- 5 Core Telemetry Metrics (Memory omitted as requested) -->
+      <div class="metrics-grid">
+        <!-- 1. My Voice Volume -->
+        <div class="panel metric-card">
+          <div class="metric-head">
+            <span class="metric-title">僕の声の音量（モデル入力）</span>
+            <span class="metric-state" id="micStateTag">待機</span>
+          </div>
+          <div class="metric-value" id="micPctVal">0 %</div>
+          <div class="meter-track">
+            <div class="meter-fill cyan" id="micBar"></div>
+          </div>
+          <div class="metric-foot" id="micDeviceLabel">入力デバイス: 検出中...</div>
+        </div>
+
+        <!-- 2. Model Spoken Volume -->
+        <div class="panel metric-card">
+          <div class="metric-head">
+            <span class="metric-title">モデルが話した音量（音声出力）</span>
+            <span class="metric-state" id="outStateTag">待機</span>
+          </div>
+          <div class="metric-value" id="outPctVal">0 %</div>
+          <div class="meter-track">
+            <div class="meter-fill indigo" id="outBar"></div>
+          </div>
+          <div class="metric-foot" id="outDeviceLabel">出力デバイス: 検出中...</div>
+        </div>
+
+        <!-- 3. Frame Response -->
+        <div class="panel metric-card">
+          <div class="metric-head">
+            <span class="metric-title">フレーム応答（リアルタイム余裕）</span>
+            <span class="metric-state" id="frameStateTag">目標 ≤ 133.3ms</span>
+          </div>
+          <div class="metric-value" id="frameVal">ロード待機</div>
+          <div class="meter-track">
+            <div class="meter-fill green" id="frameBar"></div>
+          </div>
+          <div class="metric-foot" id="frameSubLabel">周期: 7.5 Hz (133.3 ms) / 切断上限: 1.0 s 遅延</div>
+        </div>
+
+        <!-- 4. CPU Usage -->
+        <div class="panel metric-card">
+          <div class="metric-head">
+            <span class="metric-title">CPU 使用量</span>
+            <span class="metric-state">Ryzen 7 8840U</span>
+          </div>
+          <div class="metric-value" id="cpuVal">0.0 %</div>
+          <div class="meter-track">
+            <div class="meter-fill amber" id="cpuBar"></div>
+          </div>
+          <div class="metric-foot" id="cpuSubLabel">オーディオ処理・デコーダ負荷</div>
+        </div>
+
+        <!-- 5. GPU Usage -->
+        <div class="panel metric-card">
+          <div class="metric-head">
+            <span class="metric-title">GPU 使用量</span>
+            <span class="metric-state" id="gpuDeviceTag">Radeon 780M</span>
+          </div>
+          <div class="metric-value" id="gpuVal">0.0 %</div>
+          <div class="meter-track">
+            <div class="meter-fill emerald" id="gpuBar"></div>
+          </div>
+          <div class="metric-foot" id="gpuSubLabel">Vulkan ニューラル推論エンジン負荷</div>
+        </div>
+      </div>
+
+      <!-- Important Information + Live Transcript -->
+      <div class="call-bottom-grid">
+        <div class="panel transcript-panel">
+          <div class="section-head">
+            <h2>モデルの発話テキスト（リアルタイム字幕）</h2>
+            <span class="hint-inline">AIが生成中の言葉をリアルタイム表示</span>
+          </div>
+          <div id="liveTranscript" class="transcript-box">（モデルロード完了後、ここに会話テキストが表示されます）</div>
+        </div>
+
+        <div class="panel info-panel">
+          <div class="section-head">
+            <h2>セッション重要情報</h2>
+          </div>
+          <dl class="info-list">
+            <div><dt>推論エンジン</dt><dd id="infoDevice">-</dd></div>
+            <div><dt>音声デコーダ</dt><dd id="infoDecoder">-</dd></div>
+            <div><dt>モデル読込時間</dt><dd id="infoLoadTime">計測中...</dd></div>
+            <div><dt>使用モデル</dt><dd id="infoModel">-</dd></div>
+            <div><dt>参照音声</dt><dd id="infoVoice">-</dd></div>
+            <div><dt>詳細ログ</dt><dd id="infoLogFile" style="word-break:break-all;font-size:12px;">-</dd></div>
+          </dl>
+        </div>
+      </div>
+
+      <div class="panel console-panel compact">
+        <div class="section-head">
+          <h2>ライブエンジンログ</h2>
+        </div>
+        <pre id="callConsoleLog" class="console-log"></pre>
+      </div>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
